@@ -102,12 +102,10 @@ Same six columns, same rules, same meanings as §3.1. Differences that matter:
   canonical parent names and sub-names must be typed correctly **in the TSV by hand**. Three rows currently store
   `Harvard Medical School` as a standalone parent (TSV lines 7, 65, 79) where the flat store rolls it into
   `Harvard University` — the website ranks and routes those separately, which is the bug this warning exists to prevent.
-- The table is not hand-edited. `datasets/award_extra_affiliations.tsv` is its source of truth and every load replaces the table's whole contents from it.
-- **A load destroys anything written straight to the table.** The replace is total: a value in the table but not in the TSV
-  is gone, silently. Someone had hand-written two, and a load dropped them. Before loading, diff the table against the file:
-  `ATTACH` the pre-load backup and select rows where the old value is nonblank and the new one is blank.
+- The table in `awards.sqlite3` is the source of truth (20261125). The TSV copy and its loader are gone; write to the table directly
+  (`scripts/add_winner.py` does for new winners).
 
-Positions count from 2 upward per award, in TSV file order. An award whose flat columns are blank still starts its extras
+Positions count from 2 upward per award. An award whose flat columns are blank still starts its extras
 at 2; the gap at position 1 is correct and means "no first affiliation recorded".
 
 ### 3.3 `affiliations` — institution profile, keyed by QID
@@ -245,7 +243,7 @@ In JSON-LD the `Organization` name stays the parent and the unit becomes a neste
 | `awards.affiliation_city/country/coordinates/qid` | hand SQL by `award_record_id`, after two-source verification | Fill blanks only; never overwrite a curated value. No script does this — see §6.1. |
 | `awards.affiliate_ror` | `scripts/lookup_ror.py --apply` from one reviewed preview report | Position 1 only. Exact Wikidata crosswalk, blank-only guarded write; see §5.2. |
 | `awards.institution_openalex_id` | `scripts/lookup_openalex.py --apply` from one reviewed preview report | Position 1 only. Exact ROR echo, blank-only guarded write; see §5.3. |
-| `award_extra_affiliations` (all) | `scripts/load_extra_affiliations.py` from `award_extra_affiliations.tsv` | Full replace on every run. Edit the TSV, reload. |
+| `award_extra_affiliations` (all) | `scripts/add_winner.py`, or a direct `INSERT` | The table is the source of truth. |
 | `affiliations` logo/description/application URL | curated data work; `scripts/enrich_affiliations.py` for logo/description | Insert only after the QID identity audit. **`scripts/enrich_application_urls.py` is unsafe — do not run it, see §10.** |
 | `affiliations.kind` | `scripts/classify_affiliations.py --apply`; reviewed overrides in `affiliation_kinds.tsv` | Back up first. Dry-run is the default. |
 
@@ -382,10 +380,9 @@ once. A curator who repeats or confirms an instruction has decided, and the deci
    named place is verified, as `longitude,latitude` to four decimals. A bare city name has only one practical resolver —
    Nominatim — so a city with no Wikidata item is single-source by nature: either resolve the city to an item first, or
    record it as directed under rule 0 and say so in the handoff. Never present one source as two.
-7. **A second affiliation is never a hand INSERT.** Add the reviewed row to `award_extra_affiliations.tsv`, then run
-   `uv run scripts/load_extra_affiliations.py --dry-run` and, if clean, without the flag. Only hand-reviewed rows go in.
-   The normalizer does not reach this file: type the canonical parent and sub-name yourself, and check the name against
-   `SELECT DISTINCT affiliation_name FROM awards` before saving.
+7. **A second affiliation goes straight into the `award_extra_affiliations` table** (`scripts/add_winner.py` does it for new winners).
+   The normalizer does not reach this table: use the canonical parent and sub-name, and check the name against
+   `SELECT DISTINCT affiliation_name FROM awards` before writing.
 8. **A new spelling or unit is never a hand UPDATE.** Decide unit vs. independent by §4.2 — governance, not budget — then
    add the entry to `AFFILIATIONS` in `scripts/normalize_affiliations.py` and run it. Check the disjointness invariant
    survives your edit: your target must not already be a key.

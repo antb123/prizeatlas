@@ -1,5 +1,8 @@
 # Adding new laureates — runbook (20261006)
 
+**Superseded 20261125:** one winner is one command, `uv run scripts/add_winner.py "<name>" <prefix> <year>`; exit 0 or 1, only `awards.sqlite3` changes.
+`awards.sqlite3` is the source of truth: `award_extra_affiliations.tsv` and its loader are gone, so step 6.6 below no longer applies.
+
 Add a new year's laureates for any prize family to `awards.sqlite3`: search, validate, insert, enrich (identity, birth place, affiliation, coordinates), validate, rebuild the website.
 The steps are the same for every family; the table below holds the only per-family facts. Rules live in `AGENTS.md` and `docs/datasets-affiliation-records-20260728.md`; this file only orders them.
 Official source URLs per family: `AGENTS.md`, "award families". Worked example: `docs/nobel-medicine-20261006.md`. Run everything from `datasets/`. Keep previews and scratch files out of the repo.
