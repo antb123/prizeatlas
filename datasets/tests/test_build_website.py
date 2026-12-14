@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import fetch_wikidata_labels as label_tool
 from scripts import translate_catalogue as translation_tool
 from website import build
+from website import pages as website_pages
 
 # Both affiliation stores spell the six columns the same way: the flat columns are position 1, the table is 2+.
 AFFILIATION_COLUMNS = (
@@ -64,7 +65,7 @@ class WebsiteBuildTests(unittest.TestCase):
         (blog / "posts" / "20261110-fixture.html").write_text('<h1>Fixture</h1>\n<p class="lede">Fixture.</p>\n')
         # Award cards require facts for every prize; fixture prizes have no real laureates, so they name no notable winners.
         slugs = ("alpha-prize", "fields-medal", "first-prize", "japan-prize", "nobel-prize", "second-prize", "test-prize", "turing-award", "wolf-prize", "zeta-prize")
-        facts = mock.patch.object(build, "AWARD_FACTS", {slug: (1900, (), ()) for slug in slugs})
+        facts = mock.patch.object(website_pages, "AWARD_FACTS", {slug: (1900, (), ()) for slug in slugs})
         facts.start()
         self.addCleanup(facts.stop)
 
@@ -1757,7 +1758,7 @@ class WebsiteBuildTests(unittest.TestCase):
 
         # A prize with more winners than ITEM_LIST_CAP still renders every winner on the page itself, but the
         # structured-data block stays capped so the JSON-LD parsed before first paint never balloons with it.
-        with mock.patch.object(build, "ITEM_LIST_CAP", 1):
+        with mock.patch.object(website_pages, "ITEM_LIST_CAP", 1):
             many_records = records + [
                 {
                     "award_record_id": "nobel-2",
@@ -1835,7 +1836,7 @@ class WebsiteBuildTests(unittest.TestCase):
             self.assertEqual(names, [entry["name"] for entry in entries], code)
             self.assertEqual(expected, [entry["url"] for entry in entries], code)
 
-        with mock.patch.object(build, "ITEM_LIST_CAP", 2):
+        with mock.patch.object(website_pages, "ITEM_LIST_CAP", 2):
             (self.directory / "awards.sqlite3").unlink()
             build.build_site(self.create_database(rankings, records), "https://example.org/", self.website)
             self.assertEqual(names[:2], [entry["name"] for entry in item_list("/nobel-prize/physics/")])
@@ -2059,7 +2060,7 @@ class WebsiteBuildTests(unittest.TestCase):
         ]
         database = self.create_database(rankings, records)
 
-        with mock.patch.object(build, "PEOPLE_PER_PAGE", 100):
+        with mock.patch.object(website_pages, "PEOPLE_PER_PAGE", 100):
             plan = build.build_site(database, "https://example.org/", self.website)
 
         self.assertEqual(250, plan.person_count)
