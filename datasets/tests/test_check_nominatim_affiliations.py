@@ -60,10 +60,14 @@ class ParseCoordinatesTests(unittest.TestCase):
 
 
 class CheckAllTests(unittest.TestCase):
-    def _make_db(self, rows: list[tuple[str, str, str, str, str]], extras: list[tuple[str, int, str, str, str, str]] = []) -> str:
-        tmp = tempfile.NamedTemporaryFile(suffix=".sqlite3", delete=False)
-        tmp.close()
-        con = sqlite3.connect(tmp.name)
+    def _make_db(
+        self,
+        rows: list[tuple[str, str, str, str, str]],
+        extras: list[tuple[str, int, str, str, str, str]] | None = None,
+    ) -> str:
+        with tempfile.NamedTemporaryFile(suffix=".sqlite3", delete=False) as tmp:
+            db_path = tmp.name
+        con = sqlite3.connect(db_path)
         con.execute(
             "CREATE TABLE awards ("
             "award_record_id TEXT, affiliation_name TEXT, affiliation_city TEXT, "
@@ -79,14 +83,14 @@ class CheckAllTests(unittest.TestCase):
                 "INSERT INTO awards VALUES (?, ?, ?, ?, ?)",
                 (record_id, name, city, country, coords),
             )
-        for record_id, position, name, city, country, coords in extras:
+        for record_id, position, name, city, country, coords in extras or ():
             con.execute(
                 "INSERT INTO award_extra_affiliations VALUES (?, ?, ?, ?, ?, ?)",
                 (record_id, position, name, city, country, coords),
             )
         con.commit()
         con.close()
-        return tmp.name
+        return db_path
 
     def test_groups_both_stores_and_accepts_distinct_city_points(self) -> None:
         db = self._make_db([

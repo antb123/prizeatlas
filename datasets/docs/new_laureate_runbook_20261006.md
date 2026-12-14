@@ -172,9 +172,7 @@ Nothing here is automated; each value is hand-written per `award_record_id` and 
     WHERE award_record_id = 'nobel-001027' AND affiliation_name = '' AND affiliation_city = '' AND affiliation_country = ''
       AND affiliation_coordinates = '' AND COALESCE(affiliation_wikidata_qid,'') = '';
    ```
-6. **A second affiliation** (Deisseroth: HHMI and Stanford) is never a hand `INSERT`: add a reviewed row to `award_extra_affiliations.tsv`, then `load_extra_affiliations.py --dry-run`, then without the flag (backup first; the load replaces the whole table).
-   The rows are tab-separated, in the file's column order. Names there are not normalized, so type the canonical spelling. The loader refuses any line naming an award that is no longer in `awards`: when you delete awards, delete their TSV lines too.
-   After the load, check that nothing existing changed: `ATTACH` the backup and count `SELECT * FROM old.award_extra_affiliations EXCEPT SELECT * FROM main.award_extra_affiliations` (must be 0).
+6. **A second affiliation** (Deisseroth: HHMI and Stanford) is written directly to `award_extra_affiliations` in `awards.sqlite3` (position 2 and above), using canonical institution spelling and independently verified QID/coordinates.
    A new spelling or unit goes into `AFFILIATIONS` in `scripts/normalize_affiliations.py`; run it dry first. Details: affiliation doc §4 to §6.
 7. **ROR and OpenAlex** (position 1): `lookup_ror.py --db awards.sqlite3 --record-id <id> > ror.json`, review, back up, `--apply ror.json`; then the same with `lookup_openalex.py`. Affiliation doc §5.2 and §5.3.
 
@@ -194,7 +192,7 @@ For **every exact new record ID**, record a result for each row of this checklis
 | Award record | Recipient and type, year, category where formal, citation, source ID and share only where supplied; official roster complete |
 | Person identity | Unique person QID confirmed against more than the name; organizations have no personal biography fields |
 | Birth and death | Birth date or year with correct precision, modern birth city and country, sex; death date and known place for deceased people, lifespan note cross-checked |
-| Award-time affiliations | Every institution from the source, canonical parent and unit, independently confirmed parent QID, modern country and verified city; extras in the TSV |
+| Award-time affiliations | Every institution from the source, canonical parent and unit, independently confirmed parent QID, modern country and verified city; extras in `award_extra_affiliations` |
 | Coordinates | Birth and affiliation places researched with Wikidata and Nominatim, reverse country checked; unsupported coordinates remain blank |
 | Identifiers and subject | ORCID / OpenAlex author lookup reviewed; position-1 ROR then OpenAlex institution previews reviewed; high-school subject checked under step 5 |
 | Publication | Catalogue coverage, validator diff, tests/lint, full build and page inspection, backup and source handoff |
@@ -268,7 +266,7 @@ Write the run note `docs/<prize>_<yyyymmdd>.md` like `docs/nobel-medicine-202610
 Commit by name, without `website/dist/`, `*.bak`, or `../awards.sqlite3`, and with no tool-attribution lines in the message:
 
 ```
-git add awards.sqlite3 award_extra_affiliations.tsv docs/<note>.md [website/i18n/*.toml, website/calendar if changed]
+git add awards.sqlite3 docs/<note>.md [website/i18n/*.toml, website/calendar if changed]
 git commit -m "Add 2026 <prize> laureates" && git push
 git rev-parse HEAD origin/master                                      # the two hashes must match
 ```

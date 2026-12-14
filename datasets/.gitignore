@@ -4,8 +4,6 @@
 *.bak
 /website/dist/
 /website/.dist-staging-*/
-/website/.dist-backup-*/
-/map-mvp/dist/
 /old/
 /trash/
 /.nominatim-cache.json

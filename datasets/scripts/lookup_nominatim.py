@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Look up a city with OpenStreetMap Nominatim and print JSON."""
 
@@ -31,7 +30,7 @@ def search(city: str, country: str, state: str | None, cache_path: Path) -> list
     with urllib.request.urlopen(request, timeout=20) as response:
         results = json.load(response)
     if not isinstance(results, list):
-        raise ValueError("Nominatim returned a non-list JSON response")
+        raise TypeError("Nominatim returned a non-list JSON response")
 
     cache[key] = results
     cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=2) + "\n")

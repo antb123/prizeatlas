@@ -1,6 +1,5 @@
-#!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""enrich.py — fill blank biographical cells in a laureate CSV from Wikidata.
+"""enrich.py — fill blank biographical cells in awards.sqlite3 from Wikidata.
 
 WHAT IT DOES
     Given awards.sqlite3, it fills ONLY the empty cells of these fields, and
@@ -48,20 +47,18 @@ THE CONFIRMATION GATE  (this is the whole safety of the tool)
 
 USAGE
     cd datasets
-    uv run python scripts/enrich.py --db awards.sqlite3
-    uv run python scripts/enrich.py --db awards.sqlite3 --limit 20
-    uv run python scripts/enrich.py --db awards.sqlite3 --offset 5 --limit 5
-    uv run python scripts/enrich.py --db awards.sqlite3 --record-id abel_prize-000001
-    uv run python scripts/enrich.py --db awards.sqlite3 --all
+    uv run scripts/enrich.py --db awards.sqlite3 --limit 20 --dry-run
+    uv run scripts/enrich.py --db awards.sqlite3 --limit 20
+    uv run scripts/enrich.py --db awards.sqlite3 --offset 5 --limit 5
+    uv run scripts/enrich.py --db awards.sqlite3 --record-id abel_prize-000001
+    uv run scripts/enrich.py --db awards.sqlite3 --all
 
-    The legacy CSV interface remains available for read-only reports with
-    --dry-run. Requests are sequential and politely backed off, with a
-    contactable User-Agent and maxlag per Wikimedia API etiquette.
+    Requests are sequential and politely backed off, with a contactable
+    User-Agent and maxlag per Wikimedia API etiquette.
 """
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import os
 import random
@@ -317,36 +314,6 @@ def resolve(row: dict, award_qids: set[str], delay: float) -> tuple[str | None, 
 
 
 # ----------------------------------------------------------------------------
-# Award anchor resolution: which Wikidata items *are* this prize?
-# ----------------------------------------------------------------------------
-def resolve_award_qids(rows: list[dict], delay: float) -> set[str]:
-    """QIDs for the prize (and its per-category variants) via label search.
-
-    A hit is kept only if the prize's leading word appears in the hit's label,
-    so a junk search result cannot silently become a false identity anchor.
-    """
-    terms: set[str] = set()
-    for r in rows:
-        prize, cat = r["prize"].strip(), r["category"].strip()
-        if prize:
-            terms.add(prize)
-        if prize and cat and cat.lower() not in prize.lower():
-            terms.add(f"{prize} in {cat}")
-    qids: set[str] = set()
-    for term in sorted(terms):
-        hits = search_entities(term, 1, delay)
-        if not hits:
-            continue
-        key = term.split()[0].lower()
-        if key in hits[0]["label"].lower():
-            qids.add(hits[0]["id"])
-            log(f"award anchor: '{term}' -> {hits[0]['id']} ({hits[0]['label']})")
-        else:
-            log(f"award anchor: '{term}' -> {hits[0]['label']} REJECTED (label mismatch)")
-    return qids
-
-
-# ----------------------------------------------------------------------------
 # Writing: fill empty cells only.
 # ----------------------------------------------------------------------------
 def fill_row(row: dict, qid: str, ent: dict, verdict: str, delay: float, overwrite: frozenset[str] = frozenset()) -> None:
@@ -389,25 +356,12 @@ def fill_row(row: dict, qid: str, ent: dict, verdict: str, delay: float, overwri
         put("death_country", d_country)
 
 
-def write_csv(path: str, header: list[str], rows: list[dict]) -> None:
-    """Atomic write: temp file in the same dir, then replace."""
-    tmp = path + ".tmp"
-    with open(tmp, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=header)
-        w.writeheader()
-        w.writerows(rows)
-    os.replace(tmp, path)
-
-
-def known_qid(row: dict, cache: dict[str, str]) -> str:
+def known_qid(row: dict) -> str:
     database_id = row.get("laureate_wikidata_qid", "").strip()
     if QID.fullmatch(database_id):
         return database_id
     source_id = row["source_laureate_id"].strip()
-    if QID.fullmatch(source_id):
-        return source_id
-    cached = cache.get(row["full_name"], "").strip()
-    return cached if QID.fullmatch(cached) else ""
+    return source_id if QID.fullmatch(source_id) else ""
 
 
 def proposed_updates(before: dict, after: dict, qid: str) -> dict[str, str]:
@@ -492,10 +446,8 @@ def apply_database_updates(path: str, results: list[dict], overwrite: frozenset[
 # ----------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Enrich laureates from Wikidata (empty cells only).")
-    ap.add_argument("csv", nargs="?", help="legacy CSV input; use only with --dry-run")
-    output = ap.add_mutually_exclusive_group()
-    output.add_argument("--dry-run", action="store_true", help="report only; do not write the CSV")
-    output.add_argument("--db", help="read from and apply proposed updates to this SQLite database")
+    ap.add_argument("--db", required=True, help="read from and apply proposed updates to this SQLite database")
+    ap.add_argument("--dry-run", action="store_true", help="report only; do not write to the database")
     ap.add_argument("--limit", type=int, default=0, help="process at most N target rows")
     ap.add_argument("--offset", type=int, default=0, help="skip the first N target rows")
     ap.add_argument("--record-id", action="append", default=[], help="process this exact award_record_id (repeatable)")
@@ -508,11 +460,6 @@ def main(argv: list[str] | None = None) -> int:
     overwrite = frozenset(args.overwrite)
     if unknown_fields := sorted(overwrite - set(WRITE_FIELDS)):
         ap.error(f"--overwrite accepts only enriched fields; not {', '.join(unknown_fields)}")
-
-    if args.db and args.csv:
-        ap.error("CSV input cannot be combined with --db")
-    if not args.db and not args.csv:
-        ap.error("CSV input is required unless --db is used")
     if args.offset < 0:
         ap.error("--offset cannot be negative")
     if args.offset and not args.limit:
@@ -521,34 +468,20 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--record-id cannot be combined with --offset or --limit")
     if args.all and (args.record_id or args.offset or args.limit):
         ap.error("--all cannot be combined with --record-id, --offset, or --limit")
-    if args.db and not (args.record_id or args.limit or args.all):
+    if not (args.record_id or args.limit or args.all):
         ap.error("--db requires --record-id, --limit, or explicit --all")
 
-    header: list[str] | None = None
-    cache_path = ""
-    cache: dict[str, str] = {}
-    if args.db:
-        try:
-            rows = read_database_rows(args.db)
-        except (DatabaseUpdateError, OSError, sqlite3.Error) as error:
-            log(f"database read: path={args.db} outcome=failed error={error}")
-            return 1
-        award_qids: set[str] = set()
-        log("award anchors: using awards.award_wikidata_qid")
-    else:
-        with open(args.csv, newline="") as f:
-            reader = csv.DictReader(f)
-            header = reader.fieldnames
-            rows = list(reader)
-        cache_path = f"{os.path.splitext(args.csv)[0]}.enrich-cache.json"
-        cache = json.load(open(cache_path)) if os.path.exists(cache_path) else {}
-        award_qids = resolve_award_qids(rows, args.delay)
-        log(f"award anchors: {sorted(award_qids) or 'none (relying on birth_year only)'}")
+    try:
+        rows = read_database_rows(args.db)
+    except (DatabaseUpdateError, OSError, sqlite3.Error) as error:
+        log(f"database read: path={args.db} outcome=failed error={error}")
+        return 1
+    log("award anchors: using awards.award_wikidata_qid")
 
     # Targets: rows not yet enriched, PLUS living individuals to re-check for a
     # newly recorded death (this is the periodic "did someone die" update run).
     def needs_work(r: dict) -> bool:
-        if not known_qid(r, cache):                # never identified
+        if not known_qid(r):                       # never identified
             return True
         if not r["laureate_type"].strip():         # identified but type not set yet
             return True
@@ -572,14 +505,14 @@ def main(argv: list[str] | None = None) -> int:
     results: list[dict] = []
     for i, row in enumerate(targets, 1):
         name = row["full_name"]
-        known = known_qid(row, cache)
+        known = known_qid(row)
         if known:                                 # already identified -> reuse, just fill gaps
             qid = known
             ent = get_entity(qid, args.delay)
             verdict = "individual" if Q_HUMAN in set(claim_ids(ent, P_INSTANCE_OF)) else "organization"
             reason = "known QID (recheck)"
         else:
-            row_award_qids = {row["award_wikidata_qid"]} if args.db and QID.fullmatch(row["award_wikidata_qid"]) else award_qids
+            row_award_qids = {row["award_wikidata_qid"]} if QID.fullmatch(row["award_wikidata_qid"]) else set()
             qid, ent, verdict, reason = resolve(row, row_award_qids, args.delay)
 
         if not qid:
@@ -596,7 +529,6 @@ def main(argv: list[str] | None = None) -> int:
 
         before = row.copy()
         fill_row(row, qid, ent, verdict, args.delay, overwrite)
-        cache[name] = qid
         stats[verdict] += 1
         results.append({
             "award_record_id": row["award_record_id"],
@@ -608,22 +540,17 @@ def main(argv: list[str] | None = None) -> int:
             "updates": proposed_updates(before, row, qid),
         })
         log(f"[{i}/{len(targets)}] {name} -> {qid} {verdict} ({reason})")
-        if not args.dry_run and not args.db:
-            json.dump(cache, open(cache_path, "w"))  # save resolution progress
-
-    if not args.dry_run and not args.db and header is not None:
-        write_csv(args.csv, header, rows)
 
     report = {
         "dry_run": args.dry_run,
-        "target": args.db or "awards.sqlite3",
+        "target": args.db,
+        "input_db": args.db,
         "processed": len(targets),
         "summary": stats,
         "results": results,
     }
-    report["input_db" if args.db else "input_csv"] = args.db or args.csv
     exit_code = 0
-    if args.db:
+    if not args.dry_run:
         try:
             applied = apply_database_updates(args.db, results, overwrite)
             report["database_apply"] = {"status": "applied", "rows": applied}

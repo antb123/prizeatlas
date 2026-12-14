@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Reverse lookup longitude,latitude with OpenStreetMap Nominatim and print JSON."""
 
@@ -51,7 +50,7 @@ def lookup(longitude: float, latitude: float, cache_path: Path) -> dict[str, Any
 def clean(result: dict[str, Any]) -> dict[str, Any]:
     address = result.get("address")
     if not isinstance(address, dict):
-        raise ValueError("Nominatim result has no address")
+        raise TypeError("Nominatim result has no address")
     city = next((address.get(key) for key in ("city", "town", "village", "municipality") if address.get(key)), None)
     state = next((address.get(key) for key in ("state", "region", "province") if address.get(key)), None)
     return {

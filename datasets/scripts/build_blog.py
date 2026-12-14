@@ -28,8 +28,14 @@ CLASSES = {"p": "lede", "img": "flag"}
 FLAG_SRC = re.compile(r"/static/flags/[a-z]{2}\.svg")
 SVG_ATTRIBUTES = {"x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "width", "height", "d", "points", "transform", "fill",
                   "stroke", "stroke-width", "fill-opacity", "text-anchor", "font-size"}
-ATTRIBUTES = {"a": {"href"}, "p": {"class"}, "img": {"class", "src", "alt", "width", "height", "loading"}, "th": {"colspan", "rowspan", "scope"}, "td": {"colspan", "rowspan", "scope"},
-              "svg": {"viewbox", "role"}}
+ATTRIBUTES = {
+    "a": {"href"},
+    "p": {"class"},
+    "img": {"class", "src", "alt", "width", "height", "loading"},
+    "th": {"colspan", "rowspan", "scope"},
+    "td": {"colspan", "rowspan", "scope"},
+    "svg": {"viewbox", "role"},
+}
 
 
 @dataclass(frozen=True)
@@ -158,7 +164,7 @@ def read_post(path: Path) -> Post:
     if len(stem) < 10 or not stem[:8].isdigit() or stem[8] != "-":
         raise SystemExit(f"posts/{path.name}: name must be YYYYMMDD-<slug>.html")
     try:
-        date = datetime.datetime.strptime(stem[:8], "%Y%m%d").date()
+        date = datetime.date(int(stem[:4]), int(stem[4:6]), int(stem[6:8]))
     except ValueError:
         raise SystemExit(f"posts/{path.name}: bad date {stem[:8]}") from None
     slug = stem[9:]

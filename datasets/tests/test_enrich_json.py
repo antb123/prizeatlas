@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import contextlib
-import csv
 import io
 import json
 import sqlite3
@@ -18,14 +17,6 @@ from scripts import enrich
 
 # The database is the source of truth; no importer defines these any more. Held here as a test
 # fixture only, mirroring the live `awards` table.
-CSV_COLUMNS = (
-    "award_record_id", "year", "category", "prize", "motivation", "prize_share", "source_laureate_id",
-    "laureate_type", "full_name", "birth_date", "birth_year", "birth_city", "birth_country",
-    "birth_coordinates", "citizenship_countries", "sex", "affiliation_name", "affiliation_city",
-    "affiliation_country", "affiliation_coordinates", "death_date", "death_city", "death_country",
-    "field_language", "biographical_note", "remarks",
-)
-
 AWARDS_COLUMNS = (
     "award_record_id", "year", "category", "prize", "prize_name", "award_wikidata_qid", "motivation",
     "prize_share", "source_laureate_id", "laureate_wikidata_qid", "laureate_type", "full_name",
@@ -58,24 +49,20 @@ class EnrichJsonTests(unittest.TestCase):
     def test_known_qid_ignores_official_source_identifier(self) -> None:
         row = {"full_name": "Example", "source_laureate_id": "official-123"}
 
-        self.assertEqual("", enrich.known_qid(row, {}))
-        self.assertEqual("Q42", enrich.known_qid(row, {"Example": "Q42"}))
+        self.assertEqual("", enrich.known_qid(row))
+        self.assertEqual("Q42", enrich.known_qid({**row, "laureate_wikidata_qid": "Q42"}))
 
-    def test_dry_run_returns_sqlite_ready_json_without_writing_csv(self) -> None:
+    def test_dry_run_returns_sqlite_ready_json_without_writing_database(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "abel_prize.csv"
-            row = {column: "" for column in CSV_COLUMNS}
-            row.update({
-                "award_record_id": "abel_prize-000001",
-                "year": "2000",
-                "prize": "Abel Prize",
-                "full_name": "Example Person",
-            })
-            with path.open("w", newline="") as target:
-                writer = csv.DictWriter(target, fieldnames=CSV_COLUMNS)
-                writer.writeheader()
-                writer.writerow(row)
-            original = path.read_bytes()
+            database = Path(temporary) / "awards.sqlite3"
+            self.create_database(
+                database,
+                "abel_prize-000001",
+                year="2000",
+                prize="Abel Prize",
+                award_wikidata_qid="Q188184",
+                full_name="Example Person",
+            )
 
             def fill(candidate: dict, qid: str, entity: dict, verdict: str, delay: float, overwrite: bool) -> None:
                 candidate["source_laureate_id"] = qid
@@ -84,17 +71,23 @@ class EnrichJsonTests(unittest.TestCase):
 
             output = io.StringIO()
             with (
-                patch.object(enrich, "resolve_award_qids", return_value={"Q188184"}),
                 patch.object(enrich, "resolve", return_value=("Q42", {"labels": {"en": {"value": "Example Person"}}}, "individual", "award match")),
                 patch.object(enrich, "fill_row", side_effect=fill),
                 contextlib.redirect_stdout(output),
             ):
-                result = enrich.main([str(path), "--dry-run"])
+                result = enrich.main(["--db", str(database), "--record-id", "abel_prize-000001", "--dry-run"])
+
+            with sqlite3.connect(database) as connection:
+                stored = connection.execute(
+                    "SELECT laureate_wikidata_qid, laureate_type, birth_date FROM awards WHERE award_record_id = 'abel_prize-000001'"
+                ).fetchone()
 
             payload = json.loads(output.getvalue())
             self.assertEqual(0, result)
-            self.assertEqual(original, path.read_bytes())
-            self.assertEqual("awards.sqlite3", payload["target"])
+            self.assertTrue(payload["dry_run"])
+            self.assertEqual((None, None, None), stored)
+            self.assertNotIn("database_apply", payload)
+            self.assertEqual(str(database), payload["target"])
             self.assertEqual(1, payload["processed"])
             self.assertEqual(
                 {

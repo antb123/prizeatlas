@@ -69,9 +69,9 @@ class CoordinateLookupTests(unittest.TestCase):
             patch.object(lookup, "wikipedia_qid", return_value=None),
             patch.object(lookup, "search_qids", return_value=["Q1", "Q2"]),
             patch.object(lookup, "get_entities", return_value=entities),
+            self.assertRaisesRegex(lookup.LookupFailure, "ambiguous query"),
         ):
-            with self.assertRaisesRegex(lookup.LookupFailure, "ambiguous query"):
-                lookup.resolve("Example")
+            lookup.resolve("Example")
 
     def test_geojson_is_longitude_then_latitude(self) -> None:
         item = entity("Q49108", -71.09211, 42.35982)
@@ -82,9 +82,11 @@ class CoordinateLookupTests(unittest.TestCase):
     def test_qid_lookup_is_not_rejected_by_country_bounds(self) -> None:
         item = entity("Q1297", -87.6298, 41.8781)
         stdout = io.StringIO()
-        with patch.object(lookup, "resolve", return_value=("Q1297", item, (-87.6298, 41.8781), "qid")) as resolve:
-            with redirect_stdout(stdout):
-                result = lookup.main(["Q1297", "--country", "France"])
+        with (
+            patch.object(lookup, "resolve", return_value=("Q1297", item, (-87.6298, 41.8781), "qid")) as resolve,
+            redirect_stdout(stdout),
+        ):
+            result = lookup.main(["Q1297", "--country", "France"])
 
         self.assertEqual(0, result)
         resolve.assert_called_once_with("Q1297")

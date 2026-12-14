@@ -66,8 +66,7 @@ places - use todays name, country, location
 
 ## current data target
 
-- `awards.sqlite3` is the sole source of truth. The CSV snapshots are archived under `old/`
-  and are no longer written to or read during enrichment.
+- `awards.sqlite3` is the sole source of truth. Historical CSV snapshots live in git history (at `95e431d` and earlier) and are no longer written to or read during enrichment.
 - Data verification/retrieval agents write to `awards.sqlite3`, table `awards`, by exact
   `award_record_id`.
 - The SQLite table preserves all 26 CSV columns and adds `prize_name`,
@@ -141,7 +140,7 @@ Run the website build from this `datasets/` directory:
 - `--home-only` validates all catalogues but rewrites only the English root `dist/index.html`; it leaves localized
   pages and shared artifacts untouched. The single generated root `404.html` remains English because no locale-aware
   server error routing is part of the static build.
-- `website/dist/`, `.dist-staging-*`, and `.dist-backup-*` are generated local state and MUST NOT be versioned.
+- `website/dist/` and `.dist-staging-*` are generated local state and MUST NOT be versioned.
 - The builder uses only static files; it does not run an application server or modify the database.
 - The award calendar (`/awards/calendar/2026/`, `/2027/`, English only) is pre-rendered, not planned: `website/calendar/events.toml` is its source,
   `uv run scripts/build_calendar.py` writes `website/calendar/<year>/index.html`, and `write_calendar()` in `website/build.py` copies it to
@@ -212,73 +211,43 @@ to its Wikidata item, or accepts a verified Wikidata QID directly. `--country` i
 
 ### `scripts/enrich.py`
 
-Wikidata/Wikipedia identity and biography helper for the legacy 26-column CSV workflow. It
-can resolve a laureate through Wikipedia page properties and Wikidata, verify the match
-against birth year or award received, and retrieve blank type/birth/sex/death fields.
+Wikidata/Wikipedia identity and biography helper for `awards.sqlite3`. It resolves a
+laureate through Wikipedia page properties and Wikidata, verifies the match against
+birth year or award received, and retrieves blank type/birth/sex/death fields.
 
-Safe preview:
+Safe preview (reads SQLite, prints JSON, writes nothing):
 
-`uv run scripts/enrich.py crafoord.csv --dry-run --limit 5`
+`uv run scripts/enrich.py --db awards.sqlite3 --limit 5 --dry-run`
 
-Read from and apply updates to the migrated database:
+Read from and apply updates to the database:
 
-`uv run scripts/enrich.py --db awards.sqlite3`
+`uv run scripts/enrich.py --db awards.sqlite3 --record-id abel_prize-000006 --record-id abel_prize-000007`
 
-- Use `--db awards.sqlite3` with a required selector for enrichment under the current SQLite workflow. CSV input is a legacy dry-run interface only.
-- Select exact rows with repeatable `--record-id <award_record_id>`, or select a target range with `--offset N --limit N`.
+- `--db awards.sqlite3` is required together with an explicit selector: repeatable `--record-id <award_record_id>`, `--offset N --limit N`, or explicit `--all`.
 - Dataset tasks MUST pass every assigned `award_record_id` with repeatable `--record-id`; do not derive task ranges with `--limit` or `--offset` because living-person rechecks change target positions.
-- A database run without a selector is rejected. `--all` is the explicit whole-database mode and MUST NOT be used for a bounded dataset task.
-- Repeat `--record-id` once per assigned row:
-
-  `uv run scripts/enrich.py --db awards.sqlite3 --record-id abel_prize-000006 --record-id abel_prize-000007`
-
-- Stdout is one JSON document for the agent. Progress messages are written separately to
-  stderr.
-- Each confirmed result contains the exact `award_record_id`, match reason, Wikidata source
-  URL, and an `updates` object ready for guarded blank-only SQLite updates.
-- It returns the verified person or organization QID at
-  `results[].updates.laureate_wikidata_qid` and the corresponding source URL at
-  `results[].wikidata_url`.
-- It does not return the award-family QID in each result because that value is already
-  populated in SQLite `award_wikidata_qid`.
-- It never asks an agent to place a Wikidata QID in `source_laureate_id`.
-- Abstained results contain an empty `updates` object and the reason confirmation failed.
-- The tool abstains when it cannot confirm identity and reports conflicts instead of
-  guessing.
-- Name-to-QID resolutions are cached in `<dataset>.enrich-cache.json`.
-- `--db` reads the enrichment rows from SQLite, validates every report record ID, and applies all allowed nonblank updates in one transaction.
-- Without `--dry-run` or `--db`, the legacy mode rewrites the CSV and cache and writes a Wikidata QID into CSV `source_laureate_id`. Data agents must not use that mode.
-- It intentionally does not retrieve affiliations, citizenship, coordinates, motivations,
-  or field/language values.
-
-The dataset-specific `scripts/enrich_breakthrough.py`, `scripts/enrich_crafoord.py`, and
-`scripts/enrich_fields.py` also write CSVs and are legacy helpers. Do not run them during
-SQLite enrichment.
+- A run without a selector is rejected. `--all` is the explicit whole-database mode and MUST NOT be used for a bounded dataset task.
+- Stdout is one JSON document for the agent. Progress messages are written separately to stderr.
+- Each confirmed result contains the exact `award_record_id`, match reason, Wikidata source URL, and an `updates` object ready for guarded blank-only SQLite updates (`results[].updates.laureate_wikidata_qid` and `results[].wikidata_url`).
+- It never writes a Wikidata QID into `source_laureate_id`, and abstains when it cannot confirm identity.
+- Without `--dry-run`, `--db` validates every report record ID and applies all allowed nonblank updates in one transaction.
+- It intentionally does not retrieve affiliations, citizenship, coordinates, motivations, or field/language values.
 
 ### `scripts/import_sqlite.py` — DELETED
 
-Removed. It rebuilt `awards.sqlite3` from the CSV snapshots and would have destroyed every
-coordinate and correction made since enrichment moved to SQLite. `awards.sqlite3` is the source
-of truth and there is no import path back from CSV. The original build is recorded in git
-history at `95e431d`; the CSV snapshots are archived under `old/`.
-
-The schema therefore lives only in the database. Read it with
-`sqlite3 awards.sqlite3 ".schema awards"`. `tests/test_enrich_json.py` keeps a local fixture
-copy for its temporary databases.
+Do not recreate a CSV-to-SQLite importer: `scripts/import_sqlite.py` was removed because rebuilding `awards.sqlite3` from historical CSVs would destroy curated coordinates and fixes. Read the schema directly with `sqlite3 awards.sqlite3 ".schema awards"`.
 
 ### Other references
 
 - `scripts/extract-wikipedia.md` documents the preferred Wikidata-first extraction method:
   structured Wikidata claims first, Wikipedia API text second, and model extraction only
   for facts still embedded in prose.
-- `scripts/audit_deep.py` audits CSV snapshots only. It does not validate SQLite changes.
 - `scripts/check_coordinates.sql` reports birth coordinates that point at the wrong place.
   Run it after every enrichment batch: `sqlite3 awards.sqlite3 < scripts/check_coordinates.sql`
 - Use `sqlite3 awards.sqlite3` for read-only inspection and exact row updates. Select rows by
   `award_record_id`, never by name alone.
 
-award families (sources under each — read these instead of searching). The CSVs are archived
-under `old/`; the live data for each is the matching `award_record_id` prefix in SQLite:
+award families (sources under each — read these instead of searching). The live data for
+each is the matching `award_record_id` prefix in SQLite:
 - abel_prize.csv
   official:   https://abelprize.no
   wikipedia:  https://en.wikipedia.org/wiki/Abel_Prize
