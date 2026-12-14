@@ -57,13 +57,11 @@ class WebsiteBuildTests(unittest.TestCase):
         shutil.copytree(Path(build.__file__).parent / "static", self.website / "static")
         shutil.copytree(Path(build.__file__).parent / "i18n", self.website / "i18n")
         shutil.copytree(Path(build.__file__).parent / "calendar", self.website / "calendar")
-        # A minimal pre-rendered blog, so sitemap counts do not move with every published post.
+        # A minimal source blog, so sitemap counts do not move with every published post.
         blog = self.website / "blog"
         (blog / "posts").mkdir(parents=True)
+        shutil.copyfile(Path(build.__file__).parent / "blog" / "blog.css", blog / "blog.css")
         (blog / "posts" / "20261110-fixture.html").write_text('<h1>Fixture</h1>\n<p class="lede">Fixture.</p>\n')
-        (blog / "fixture").mkdir()
-        (blog / "fixture" / "index.html").write_text('<!doctype html><title>Fixture</title><meta name="description" content="Blog fixture post.">')
-        (blog / "index.html").write_text('<!doctype html><title>Blog</title><meta name="description" content="Blog fixture index.">')
         # Award cards require facts for every prize; fixture prizes have no real laureates, so they name no notable winners.
         slugs = ("alpha-prize", "fields-medal", "first-prize", "japan-prize", "nobel-prize", "second-prize", "test-prize", "turing-award", "wolf-prize", "zeta-prize")
         facts = mock.patch.object(build, "AWARD_FACTS", {slug: (1900, (), ()) for slug in slugs})
@@ -3318,6 +3316,39 @@ class WebsiteBuildTests(unittest.TestCase):
         self.assertEqual(b"old", (dist / "old").read_bytes())
         self.assertTrue(staging.is_dir())
         self.assertEqual([], list(self.website.glob(".dist-backup-*")))
+
+    def test_build_sweeps_stale_staging_and_uses_base_url_for_blog_and_calendar(self) -> None:
+        stale = self.website / ".dist-staging-orphaned"
+        stale.mkdir()
+        (stale / "leftover.html").write_text("stale")
+        database = self.create_database(
+            [("Q38104", "Nobel Prize", "nobel-prize", "https://www.nobelprize.org/", 100)],
+            [{
+                "award_record_id": "nobel-000001",
+                "year": "2025",
+                "category": "Physics",
+                "prize": "The Nobel Prize in Physics 2025",
+                "prize_name": "Nobel Prize",
+                "award_wikidata_qid": "Q38104",
+                "laureate_wikidata_qid": "Q1",
+                "laureate_type": "Individual",
+                "full_name": "Ada Test",
+                "high_school_subject": "Physics",
+            }],
+        )
+
+        build.build_site(database, "http://localhost:8000/awards/", self.website, en_only=True)
+
+        self.assertFalse(stale.exists())
+        blog_html = (self.website / "dist/blog/fixture/index.html").read_text()
+        cal_html = (self.website / "dist/awards/calendar/2026/index.html").read_text()
+        self.assertIn('<link rel="canonical" href="http://localhost:8000/awards/blog/fixture/">', blog_html)
+        self.assertIn('<link rel="canonical" href="http://localhost:8000/awards/awards/calendar/2026/">', cal_html)
+
+    def test_blog_lint_error_raises_build_failure(self) -> None:
+        (self.website / "blog/posts/20261110-fixture.html").write_text("<h1>Bad</h1>\n<script>alert(1)</script>\n")
+        with self.assertRaisesRegex(build.BuildFailure, "blog lint failed"):
+            build.write_blog(self.directory / "out", self.website, set(), "https://example.org/")
 
 
 if __name__ == "__main__":

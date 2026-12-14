@@ -259,7 +259,7 @@ There is no per-page build: every run regenerates all ~30,000 pages (one to two 
 If the check fails, regenerate the catalogues named in `AGENTS.md` ("static awards website": `fetch_wikidata_labels.py`, `translate_catalogue.py es|fr|ja`), review them, and commit them with the data.
 For a single new country the shortcut is one line under `[terms.country]` in each of `en.toml`, `es.toml`, `fr.toml`, `ja.toml`, in alphabetical order (`Chile = "Chile"` / `"Chile"` / `"Chili"` / `"チリ"`); leave it out of `reviewed`. The failure reads `terms.country missing='Chile'`.
 A new country usually means a birth country: fix a historical name from Wikidata (step 5) before adding a catalogue entry for it.
-If the prize's dates changed or a new event was announced, update `website/calendar/events.toml`, run `uv run scripts/build_calendar.py`, and commit the regenerated pages (`AGENTS.md`, "static awards website").
+If the prize's dates changed or a new event was announced, update `website/calendar/events.toml` (rendered into `dist/` by `website/build.py`, see `AGENTS.md` "static awards website").
 Look at `website/dist/<prize>/winners/`, one new person page, one new institution page, `/explorer/`.
 
 Write the run note `docs/<prize>_<yyyymmdd>.md` like `docs/nobel-medicine-20261006.md`: records added with source ids and QIDs, URLs used, fields left blank and why, backups, validator diff, pre-existing defects noticed but not changed.

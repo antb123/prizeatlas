@@ -19,10 +19,12 @@ import math
 import posixpath
 import re
 import shutil
+import signal
 import sqlite3
 import string
 import sys
 import tempfile
+import threading
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
@@ -39,6 +41,11 @@ from xml.sax.saxutils import unescape as xml_unescape
 import tomllib
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from PIL import Image, ImageDraw, ImageFont
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from website import blog_render, calendar_render
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DATASET_DIR = SCRIPT_DIR.parent
@@ -4308,20 +4315,22 @@ def write_country_redirects(environment: Environment, output: Path, base_url: st
     return count
 
 
-def write_calendar(output: Path, website_dir: Path) -> list[str]:
-    """Copy the pre-rendered award calendar (scripts/build_calendar.py) to /awards/calendar/ and return its routes."""
-    source = website_dir / "calendar"
-    shutil.copytree(source, output / "awards" / "calendar", ignore=shutil.ignore_patterns("events.toml"))
-    return [f"{AWARDS_ROUTE}calendar/{path.name}/" for path in sorted(source.iterdir()) if path.is_dir()]
+def write_calendar(output: Path, website_dir: Path, base_url: str) -> list[str]:
+    """Render the award calendar from website/calendar/events.toml into /awards/calendar/ and return its routes."""
+    try:
+        return calendar_render.render_calendar(website_dir / "calendar", output / "awards" / "calendar", base_url)
+    except ValueError as error:
+        raise BuildFailure(f"calendar render failed: {error}") from error
 
 
-def write_blog(output: Path, website_dir: Path, routes: set[str]) -> list[str]:
-    """Copy the pre-rendered blog (scripts/build_blog.py) to /blog/ and return its routes."""
+def write_blog(output: Path, website_dir: Path, routes: set[str], base_url: str) -> list[str]:
+    """Lint and render website/blog/posts/*.html into /blog/ and return its routes."""
     if "/blog/" in routes:
-        raise SystemExit("website build: /blog/ is a planned route and collides with the pre-rendered blog")
-    source = website_dir / "blog"
-    shutil.copytree(source, output / "blog", ignore=shutil.ignore_patterns("posts"))
-    return ["/blog/", *(f"/blog/{path.stem[9:]}/" for path in sorted((source / "posts").glob("*.html")))]
+        raise BuildFailure("/blog/ is a planned route and collides with the blog")
+    try:
+        return blog_render.render_blog(website_dir / "blog", output / "blog", base_url)
+    except blog_render.BlogLintError as error:
+        raise BuildFailure(f"blog lint failed: {error}") from error
 
 
 def write_robots(output: Path, base_url: str) -> None:
@@ -4920,7 +4929,38 @@ def _promote(staging: Path, dist: Path) -> None:
     staging.rename(dist)
 
 
-def build_site(database: Path, base_url: str, website_dir: Path = SCRIPT_DIR, en_only: bool = False) -> SitePlan:
+def _sweep_stale_staging(website_dir: Path) -> None:
+    for stale in website_dir.glob(".dist-staging-*"):
+        if stale.is_dir():
+            shutil.rmtree(stale)
+
+
+def _install_termination_handlers() -> list[tuple[int, Any]]:
+    if threading.current_thread() is not threading.main_thread():
+        return []
+    previous: list[tuple[int, Any]] = []
+
+    def handle_signal(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        previous.append((signum, signal.getsignal(signum)))
+        signal.signal(signum, handle_signal)
+    return previous
+
+
+def _restore_signal_handlers(previous: list[tuple[int, Any]]) -> None:
+    for signum, handler in previous:
+        signal.signal(signum, handler)
+
+
+def build_site(
+    database: Path,
+    base_url: str,
+    website_dir: Path = SCRIPT_DIR,
+    en_only: bool = False,
+    progress: bool = False,
+) -> SitePlan:
     normalized_base_url = normalize_base_url(base_url)
     corrections_email = read_env(website_dir.parent / ".env").get("CORRECTIONS_EMAIL", "")
     print(f"website build config corrections_email={corrections_email or '(unset)'}")
@@ -4932,13 +4972,17 @@ def build_site(database: Path, base_url: str, website_dir: Path = SCRIPT_DIR, en
     route_maps = _route_maps(plan)
     alternate_maps = {job.key: {} for job in plan.jobs} if en_only else _alternates(plan)
     environment = _environment(website_dir)
+    _sweep_stale_staging(website_dir)
+    previous_handlers = _install_termination_handlers()
     staging = Path(tempfile.mkdtemp(prefix=".dist-staging-", dir=website_dir))
     staging.chmod(0o2775)
     dist = website_dir / "dist"
+    show_progress = progress and sys.stderr.isatty()
     try:
         shutil.copytree(website_dir / "static", staging / "static")
         shutil.copyfile(website_dir / "static" / "favicon.svg", staging / "favicon.svg")
         write_share_images(staging, normalized_base_url, plan.jobs)
+        total_jobs = len(plan.jobs)
         with ThreadPoolExecutor(max_workers=8) as executor:
             rendered = executor.map(
                 lambda job: _render_job(
@@ -4952,10 +4996,15 @@ def build_site(database: Path, base_url: str, website_dir: Path = SCRIPT_DIR, en
                 ),
                 plan.jobs,
             )
-            list(rendered)
+            for completed, _ in enumerate(rendered, 1):
+                if show_progress and (completed % 100 == 0 or completed == total_jobs):
+                    percent = completed * 100 // total_jobs if total_jobs else 100
+                    print(f"\rbuilding {percent:3d}%  {completed:5d}/{total_jobs:<5d} pages", end="", file=sys.stderr, flush=True)
+        if show_progress:
+            print("\r\033[K", end="", file=sys.stderr, flush=True)
         write_country_redirects(environment, staging, normalized_base_url, plan.jobs)
-        calendar_routes = write_calendar(staging, website_dir)
-        blog_routes = write_blog(staging, website_dir, {job.route for job in plan.jobs})
+        calendar_routes = write_calendar(staging, website_dir, normalized_base_url)
+        blog_routes = write_blog(staging, website_dir, {job.route for job in plan.jobs}, normalized_base_url)
         sitemap_routes = [*(job.route for job in plan.jobs), *calendar_routes, *blog_routes]
         today = datetime.datetime.now(tz=datetime.UTC).date().isoformat()
         write_sitemaps(staging, page_lastmods(staging, dist, sitemap_routes, normalized_base_url, today), normalized_base_url)
@@ -4967,8 +5016,11 @@ def build_site(database: Path, base_url: str, website_dir: Path = SCRIPT_DIR, en
         _make_world_readable(staging)
         _promote(staging, dist)
     finally:
+        if show_progress:
+            print("\r\033[K", end="", file=sys.stderr, flush=True)
         if staging.exists():
             shutil.rmtree(staging)
+        _restore_signal_handlers(previous_handlers)
     return plan
 
 
@@ -5002,6 +5054,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--database", type=Path, default=DATASET_DIR / "awards.sqlite3")
+    parser.add_argument("--progress", action="store_true", help="show render progress on stderr when attached to a TTY")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--home-only", action="store_true", help="update website/dist/index.html only")
     mode.add_argument("--en-only", action="store_true", help="build the complete English site only")
@@ -5016,7 +5069,7 @@ def main(argv: list[str] | None = None) -> int:
             build_home_page(args.database.resolve(), args.base_url)
             print("website home page complete")
             return 0
-        plan = build_site(args.database.resolve(), args.base_url, en_only=args.en_only)
+        plan = build_site(args.database.resolve(), args.base_url, en_only=args.en_only, progress=args.progress)
         print(
             "website build complete "
             f"prizes={plan.prize_count} categories={plan.category_count} year_pages={plan.year_count} "

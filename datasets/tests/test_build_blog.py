@@ -5,11 +5,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts import build_blog
+from website import blog_render
 
 VALID = """<h1>Fixture title</h1>
 <p class="lede">Fixture lede &amp; more.</p>
@@ -24,12 +23,9 @@ class BlogBuildTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.blog = Path(self.temporary.name) / "blog"
+        self.output = Path(self.temporary.name) / "out"
         self.posts = self.blog / "posts"
         self.posts.mkdir(parents=True)
-        for name, value in (("BLOG_DIR", self.blog), ("POSTS_DIR", self.posts)):
-            patcher = mock.patch.object(build_blog, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -37,21 +33,21 @@ class BlogBuildTests(unittest.TestCase):
     def post(self, body: str, name: str = "20261108-fixture.html") -> None:
         (self.posts / name).write_text(body, encoding="utf-8")
 
-    def build(self) -> None:
-        with mock.patch("builtins.print"):
-            build_blog.main()
+    def build(self, base_url: str = blog_render.DEFAULT_BASE_URL) -> list[str]:
+        return blog_render.render_blog(self.blog, self.output, base_url)
 
     def assertFails(self, body: str, message: str, name: str = "20261108-fixture.html") -> None:
         self.post(body, name)
-        with self.assertRaises(SystemExit) as caught:
+        with self.assertRaises(blog_render.BlogLintError) as caught:
             self.build()
         self.assertIn(message, str(caught.exception))
-        self.assertEqual([], [path for path in self.blog.iterdir() if path.name != "posts"])
+        self.assertFalse(self.output.exists())
 
     def test_valid_post_renders_page_and_index(self) -> None:
         self.post(VALID)
-        self.build()
-        page = (self.blog / "fixture/index.html").read_text()
+        routes = self.build()
+        self.assertEqual(["/blog/", "/blog/fixture/"], routes)
+        page = (self.output / "fixture/index.html").read_text()
         self.assertIn('href="../../nobel-prize/"', page)
         self.assertIn('href="https://example.org/"', page)
         self.assertIn('<link rel="canonical" href="https://prizeatlas.org/blog/fixture/">', page)
@@ -59,22 +55,31 @@ class BlogBuildTests(unittest.TestCase):
         self.assertIn('<meta name="description" content="Fixture lede &amp; more.">', page)
         self.assertIn('<time datetime="2026-11-08">8 November 2026</time>', page)
         self.assertIn('href="../../static/style.css"', page)
-        index = (self.blog / "index.html").read_text()
+        index = (self.output / "index.html").read_text()
         self.assertIn('<a href="fixture/">Fixture title</a>', index)
+
+    def test_base_url_propagates_to_canonical_and_schema(self) -> None:
+        self.post(VALID)
+        self.build("http://localhost:8000/awards/")
+        page = (self.output / "fixture/index.html").read_text()
+        self.assertIn('<link rel="canonical" href="http://localhost:8000/awards/blog/fixture/">', page)
+        self.assertIn('"url": "http://localhost:8000/awards/blog/fixture/"', page)
+        index = (self.output / "index.html").read_text()
+        self.assertIn('<link rel="canonical" href="http://localhost:8000/awards/blog/">', index)
 
     def test_index_lists_newest_first(self) -> None:
         self.post(VALID, "20260101-older.html")
         self.post(VALID.replace("Fixture title", "Newer title"), "20261201-newer.html")
         self.build()
-        index = (self.blog / "index.html").read_text()
+        index = (self.output / "index.html").read_text()
         self.assertLess(index.index("Newer title"), index.index("Fixture title"))
 
     def test_second_run_is_identical(self) -> None:
         self.post(VALID)
         self.build()
-        first = (self.blog / "fixture/index.html").read_text()
+        first = (self.output / "fixture/index.html").read_text()
         self.build()
-        self.assertEqual(first, (self.blog / "fixture/index.html").read_text())
+        self.assertEqual(first, (self.output / "fixture/index.html").read_text())
 
     def test_name_rules(self) -> None:
         self.assertFails(VALID, "bad date 20261340", "20261340-x.html")
@@ -121,7 +126,7 @@ class BlogBuildTests(unittest.TestCase):
     def test_flag_renders_relative(self) -> None:
         self.post(VALID + '<p><img class="flag" width="20" height="15" src="/static/flags/us.svg" alt="" loading="lazy">United States</p>\n')
         self.build()
-        self.assertIn('src="../../static/flags/us.svg"', (self.blog / "fixture/index.html").read_text())
+        self.assertIn('src="../../static/flags/us.svg"', (self.output / "fixture/index.html").read_text())
 
     def test_img_must_be_local_flag(self) -> None:
         self.assertFails(VALID + '<p><img class="flag" src="https://example.org/x.png" alt=""></p>\n', "src must be /static/flags/<iso2>.svg")
@@ -133,12 +138,12 @@ class BlogBuildTests(unittest.TestCase):
         self.assertFails(VALID + "<!-- draft -->\n", "comments not allowed")
 
     def test_empty_posts(self) -> None:
-        with self.assertRaises(SystemExit) as caught:
+        with self.assertRaises(blog_render.BlogLintError) as caught:
             self.build()
         self.assertIn("no posts", str(caught.exception))
 
     def test_page_over_budget(self) -> None:
-        self.assertFails(VALID + "<p>" + "x" * build_blog.MAX_BYTES + "</p>\n", "limit 61440")
+        self.assertFails(VALID + "<p>" + "x" * blog_render.MAX_BYTES + "</p>\n", "limit 61440")
 
     def test_duplicate_slug(self) -> None:
         self.post(VALID, "20260101-fixture.html")

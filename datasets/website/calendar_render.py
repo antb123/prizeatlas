@@ -1,16 +1,16 @@
-#!/usr/bin/env python3
-"""Render website/calendar/<year>/index.html from website/calendar/events.toml.
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Render award calendar pages from website/calendar/events.toml for the static website."""
 
-    uv run scripts/build_calendar.py
-"""
+from __future__ import annotations
+
 import calendar
+import shutil
 from html import escape
 from pathlib import Path
 
 import tomllib
 
-CAL_DIR = Path(__file__).resolve().parent.parent / "website" / "calendar"
-BASE_URL = "https://prizeatlas.org/awards/calendar/"
+DEFAULT_BASE_URL = "https://prizeatlas.org/"
 KINDS = {"announced": "Announced", "ceremony": "Ceremony", "both": "Announced + ceremony"}
 WEEKDAYS = "MTWTFSS"
 
@@ -63,11 +63,12 @@ def month_section(year: int, month: int, events: list[dict], prizes: dict) -> st
     )
 
 
-def page(year: str, years: list[str], meta: dict, events: list[dict], prizes: dict) -> str:
+def page(year: str, years: list[str], meta: dict, events: list[dict], prizes: dict, base_url: str = DEFAULT_BASE_URL) -> str:
     current = ' aria-current="page"'
     nav = " ".join(f'<a href="../{y}/"{current if y == year else ""}>{y}{" draft" if y > min(years) else ""}</a>' for y in years)
     months = "".join(month_section(int(year), m, events, prizes) for m in range(1, 13))
-    url = f"{BASE_URL}{year}/"
+    cal_base = f"{base_url.rstrip('/')}/awards/calendar/"
+    url = f"{cal_base}{year}/"
     title = escape(f"{meta['title']} | PrizeAtlas", quote=True)
     description = escape(meta["description"], quote=True)
     return f"""<!doctype html>
@@ -100,21 +101,22 @@ def page(year: str, years: list[str], meta: dict, events: list[dict], prizes: di
 """
 
 
-def main() -> None:
-    with open(CAL_DIR / "events.toml", "rb") as f:
-        data = tomllib.load(f)
+def render_calendar(calendar_dir: Path, output_dir: Path, base_url: str = DEFAULT_BASE_URL) -> list[str]:
+    """Read calendar_dir/events.toml, render year pages and CSS into output_dir, and return calendar routes."""
+    with (calendar_dir / "events.toml").open("rb") as handle:
+        data = tomllib.load(handle)
     events, prizes = data["event"], data["prize"]
     unknown = {e["prize"] for e in events} - prizes.keys()
     if unknown:
-        raise SystemExit(f"events.toml: events name unknown prizes {sorted(unknown)}")
+        raise ValueError(f"events.toml: events name unknown prizes {sorted(unknown)}")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    css = calendar_dir / "calendar.css"
+    if css.is_file():
+        shutil.copyfile(css, output_dir / "calendar.css")
     years = sorted(data["year"])
     for year in years:
         in_year = [e for e in events if e["date"].startswith(year)]
-        path = CAL_DIR / year / "index.html"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(page(year, years, data["year"][year], in_year, prizes))
-        print(f"wrote {path} events={len(in_year)}")
-
-
-if __name__ == "__main__":
-    main()
+        target = output_dir / year / "index.html"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(page(year, years, data["year"][year], in_year, prizes, base_url), encoding="utf-8")
+    return [f"/awards/calendar/{year}/" for year in years]

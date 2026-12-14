@@ -142,15 +142,15 @@ Run the website build from this `datasets/` directory:
   server error routing is part of the static build.
 - `website/dist/` and `.dist-staging-*` are generated local state and MUST NOT be versioned.
 - The builder uses only static files; it does not run an application server or modify the database.
-- The award calendar (`/awards/calendar/2026/`, `/2027/`, English only) is pre-rendered, not planned: `website/calendar/events.toml` is its source,
-  `uv run scripts/build_calendar.py` writes `website/calendar/<year>/index.html`, and `write_calendar()` in `website/build.py` copies it to
-  `dist/awards/calendar/` and adds both URLs to the sitemap. Edit the TOML and rerun the script; the rendered HTML is committed. Rows with only a month
+- The award calendar (`/awards/calendar/2026/`, `/2027/`, English only) is rendered into `dist/awards/calendar/` by
+  `website/calendar_render.py` during `website/build.py` (which adds its URLs to the sitemap). `website/calendar/events.toml`
+  and `website/calendar/calendar.css` are the committed sources; generated calendar HTML is not committed. Rows with only a month
   (`YYYY-MM`) list under that month as TBC. Take a date from the prize's own announcement, and mark an unconfirmed one `projected`. `docs/when.md` is the prose copy.
-- The blog (`/blog/`, English only) is pre-rendered like the calendar: posts are HTML fragments in `website/blog/posts/YYYYMMDD-<slug>.html`,
-  `uv run scripts/build_blog.py` lints them and writes `website/blog/<slug>/index.html` and `website/blog/index.html` (committed), and `write_blog()` in
-  `website/build.py` copies them to `dist/blog/` and adds them to the sitemap. Lint rules and the author guide are in `docs/website_blog_20261108.md`.
-  Figures are inline SVG in `currentColor` only; no script. Write internal links site-root (`/countries/japan/born/`); the script makes them relative.
-  A renamed post leaves its old generated directory behind — `git rm` it. `--home-only` links to `/blog/` but does not copy it.
+- The blog (`/blog/`, English only) is linted and rendered into `dist/blog/` by `website/blog_render.py` during `website/build.py`
+  (which adds its URLs to the sitemap). Posts are HTML fragments in `website/blog/posts/YYYYMMDD-<slug>.html`, and
+  `uv run scripts/build_blog.py --check` runs the linter standalone; generated blog HTML is not committed. Lint rules and the author
+  guide are in `docs/website_blog_20261108.md`. Figures are inline SVG in `currentColor` only; no script. Write internal links
+  site-root (`/countries/japan/born/`); the renderer makes them relative. `--home-only` links to `/blog/` but does not rebuild it.
 
 ## data explorer
 

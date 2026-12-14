@@ -1,5 +1,7 @@
 # Website blog — 20261108
 
+> **Updated 2026-12-14:** Blog linting and rendering moved into `website/blog_render.py` and now run automatically inside `website/build.py` using `--base-url`. Generated HTML is no longer committed to git; run `uv run scripts/build_blog.py --check` to lint posts standalone.
+
 ## Goals
 
 Publish dated, English-only articles at `/blog/` (announcement write-ups, year-end roundups, data stories) that link into the
